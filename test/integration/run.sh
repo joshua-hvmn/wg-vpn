@@ -19,7 +19,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 readonly IMAGE="wg-vpn-integration-test"
-readonly SUITE="test/integration/killswitch.bats"
+# The kill-switch against a real ufw, and wg-vpn against a real NetworkManager
+readonly SUITES=(test/integration/killswitch.bats test/integration/networkmanager.bats)
 
 if ! command -v docker >/dev/null 2>&1; then
     cat >&2 <<'EOF'
@@ -36,7 +37,7 @@ fi
 printf ' %-8s %s\n' "BUILD" "$IMAGE"
 docker build --quiet --tag "$IMAGE" --file test/integration/Dockerfile . >/dev/null
 
-printf '%-8s %s\n' "RUN" "$SUITE"
+printf '%-8s %s\n' "RUN" "${SUITES[*]}"
 exec docker run --rm \
     --network none \
     --cap-add=NET_ADMIN \
@@ -45,4 +46,4 @@ exec docker run --rm \
     --security-opt apparmor=unconfined \
     --security-opt seccomp=unconfined \
     --volume "$PWD:/repo:ro" \
-    "$IMAGE" "$@" "$SUITE"
+    "$IMAGE" "$@" "${SUITES[@]}"

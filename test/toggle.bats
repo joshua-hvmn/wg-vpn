@@ -9,24 +9,6 @@ teardown() {
 
 @test "wg-vpn up applies ufw killswitch and starts nmcli" {
 	: >"$MOCK_LOG"
-	# Override nmcli mock
-	cat >"$MOCK_BIN_DIR/nmcli" <<'EOF'
-#!/usr/bin/env bash
-echo "nmcli $*" >> "$MOCK_LOG"
-if [[ "$*" == *"GENERAL.DEVICES"* ]]; then
-	echo "wg0"
-	exit 0
-fi
-
-# 2. Fail connection check only if not imported
-if [[ "$1" == "connection" && "$2" == "show" ]]; then
-	grep -q "connection import" "$MOCK_LOG" && exit 0 || exit 1
-fi
-
-exit 0
-EOF
-	chmod +x "$MOCK_BIN_DIR/nmcli"
-
 	run ./wg-vpn up
 	if [ "$status" -ne 0 ]; then
 		echo "--- wg-vpn up failed with status $status ---" >&3
@@ -50,10 +32,12 @@ EOF
 @test "wg-vpn down restores previous network state" {
 	: >"$MOCK_LOG"
 	mkdir -p "$XDG_STATE_HOME/wg-vpn"
+	nm_profile test-vpn active
 	cat >"$XDG_STATE_HOME/wg-vpn/wg-vpn.state" <<EOF
 ENDPOINT_IP="198.51.100.1"
 ENDPOINT_PORT="51820"
 CONNECTION_NAME="test-vpn"
+CONNECTION_IMPORTED="1"
 WG_IFACE="wg0"
 PREV_UFW_POLICY="allow"
 ALLOWED_SUBNET="192.168.1.0/24"
@@ -72,39 +56,13 @@ EOF
 	assert_log "sudo ufw delete allow out to 198.51.100.1 port 51820 proto udp"
 	assert_log "sudo ufw delete allow out to 192.168.1.0/24"
 	assert_log "sudo ufw default allow outgoing"
+	assert_not_active test-vpn
+	assert_no_profile test-vpn
 }
 
 @test "wg-vpn triggers rollback if nmcli up fails" {
 	: >"$MOCK_LOG"
-	# Override nmcli mock to force up to fail
-	cat >"$MOCK_BIN_DIR/nmcli" <<'EOF'
-#!/usr/bin/env bash
-echo "nmcli $*" >> "$MOCK_LOG"
-# 1. Always succed and output wg0 for iface checks
-if [[ "$*" == *"GENERAL.DEVICES"* ]]; then
-	echo "wg0"
-	exit 0
-fi
-
-# Report the connection as wg-vpn-managed
-if [[ "$*" == *"connection.description"* ]]; then
-	echo "wg-vpn-managed"
-	exit 0
-fi
-
-if [[ "$1" == "connection" && "$2" == "up" ]]; then
-	exit 1
-fi
-
-# Fail connection check only if not imported
-if [[ "$1" == "connection" && "$2" == "show" ]]; then
-	grep -q "connection import" "$MOCK_LOG" && exit 0 || exit 1
-fi
-
-exit 0
-EOF
-
-	chmod +x "$MOCK_BIN_DIR/nmcli"
+	export MOCK_NMCLI_UP_EXIT=4 # what nmcli says when activation fails
 
 	run ./wg-vpn up
 	if [ "$status" -ne 1 ]; then
@@ -117,6 +75,7 @@ EOF
 
 	assert_log "nmcli connection delete test-vpn"
 	assert_log "sudo ufw default allow outgoing"
+	assert_no_profile test-vpn
 }
 
 @test "wg-vpn up refuses a hostname endpoint before touching the firewall" {
@@ -172,6 +131,7 @@ STATE
 
 @test "wg-vpn down passes only checked state values to ufw and nmcli" {
 	: >"$MOCK_LOG"
+	nm_profile test-vpn active
 	cat >"$XDG_STATE_HOME/wg-vpn/wg-vpn.state" <<STATE
 ENDPOINT_IP="--dry-run"
 ENDPOINT_PORT="51820"
@@ -193,7 +153,67 @@ STATE
 	# what's valid is still cleaned up, and the policy falls back to allow
 	assert_log "sudo ufw default allow outgoing"
 	assert_log "sudo ufw delete allow out to 192.168.1.0/24"
-	assert_log "nmcli connection delete test-vpn"
+	assert_log "nmcli connection down test-vpn"
+	assert_not_active test-vpn
+}
+
+# 0.2.0 shipped with down leaving the VPN up: it disconnected only a profile
+# marked as its own, and the mark was a property NetworkManager doesn't have.
+@test "wg-vpn down brings the VPN down even when up didn't import its profile" {
+	: >"$MOCK_LOG"
+	# Already there before up: one you made yourself, or one an older wg-vpn left
+	nm_profile test-vpn active
+	cat >"$XDG_STATE_HOME/wg-vpn/wg-vpn.state" <<EOF
+ENDPOINT_IP="198.51.100.1"
+ENDPOINT_PORT="51820"
+CONNECTION_NAME="test-vpn"
+PREV_UFW_POLICY="allow"
+WG_IFACE="wg0"
+EOF
+
+	run ./wg-vpn down
+	[ "$status" -eq 0 ]
+	assert_not_active test-vpn
+	assert_profile test-vpn # disconnected, and kept
+	assert_not_log "nmcli connection delete"
+}
+
+@test "wg-vpn up then down leaves nothing behind in NetworkManager" {
+	: >"$MOCK_LOG"
+	run ./wg-vpn up
+	[ "$status" -eq 0 ] || {
+		echo "up: $output" >&3
+		return 1
+	}
+	assert_active test-vpn
+	grep -qx 'CONNECTION_IMPORTED="1"' "$XDG_STATE_HOME/wg-vpn/wg-vpn.state"
+	# The tunnel is the only DNS route. (This config has no IPv6, where
+	# NetworkManager refuses an IPv6 search domain.)
+	assert_log "ipv4.dns-search ~."
+	assert_not_log "ipv6.dns-search"
+
+	run ./wg-vpn down
+	[ "$status" -eq 0 ]
+	assert_not_active test-vpn
+	assert_no_profile test-vpn
+}
+
+@test "wg-vpn up routes DNS over IPv6 too, when the tunnel has IPv6" {
+	: >"$MOCK_LOG"
+	sed -i 's#^Address = .*#Address = 10.0.0.2/32, fd00::2/128#' "$BATS_TEST_TMPDIR/test-vpn.conf"
+	run ./wg-vpn up
+	[ "$status" -eq 0 ]
+	assert_log "ipv6.dns-search ~."
+}
+
+@test "wg-vpn up leaves a profile it didn't import as it found it" {
+	: >"$MOCK_LOG"
+	nm_profile test-vpn
+	run ./wg-vpn up
+	[ "$status" -eq 0 ]
+	assert_not_log "nmcli connection import"
+	assert_not_log "nmcli connection modify"
+	run ! grep -qx 'CONNECTION_IMPORTED="1"' "$XDG_STATE_HOME/wg-vpn/wg-vpn.state"
 }
 
 @test "wg-vpn up stops on a subnets.list entry that isn't a subnet, before arming" {

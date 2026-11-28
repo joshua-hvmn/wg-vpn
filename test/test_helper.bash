@@ -32,20 +32,17 @@ EOF
     export MOCK_LOG="$BATS_TEST_TMPDIR/mock.log"
     touch "$MOCK_LOG"
 
-    # Create mock commands
-    for cmd in sudo nmcli ufw flock sysctl ip; do
+    # nmcli behaves like NetworkManager (see test/mocks/nmcli.bash), with its
+    # profiles here
+    export MOCK_NM_DIR="$BATS_TEST_TMPDIR/networkmanager"
+    cp "$BATS_TEST_DIRNAME/mocks/nmcli.bash" "$MOCK_BIN_DIR/nmcli"
+    chmod +x "$MOCK_BIN_DIR/nmcli"
+
+    # The rest only log
+    for cmd in sudo ufw flock sysctl ip; do
         cat <<EOF >"$MOCK_BIN_DIR/$cmd"
 #!/usr/bin/env bash
 echo "$cmd \$*" >> "$MOCK_LOG"
-# Fake nmcli returning an interface name for write_state_file
-if [[ "$cmd" == "nmcli" && "\$*" == *"GENERAL.DEVICES"* ]]; then
-    echo "wg0"
-fi
-# Fake nmcli reporting the connection as wg-vpn-managed so
-# is_managed_connection() allows cleanup in tests.
-if [[ "$cmd" == "nmcli" && "\$*" == *"connection.description"* ]]; then
-    echo "wg-vpn-managed"
-fi
 # Fake ufw reporting itself active so check_ufw_active doesn't trip
 # the interactive "enable UFW?" prompt during tests.
 if [[ "$cmd" == "sudo" && "\$*" == "ufw status" ]]; then
@@ -88,4 +85,45 @@ assert_log_order() {
     l1=$(grep -nF -- "$first" "$MOCK_LOG" | head -1 | cut -d: -f1) # could return specific errors
     l2=$(grep -nF -- "$second" "$MOCK_LOG" | head -1 | cut -d: -f1)
     [ -n "$l1" ] && [ -n "$l2" ] && [ "$l1" -lt "$l2" ]
+}
+
+## A connection profile NetworkManager already has, as one you made yourself,
+#  or one an older wg-vpn imported, would be
+#  USAGE: nm_profile <name> [active] [ipv6]
+nm_profile() {
+    mkdir -p "$MOCK_NM_DIR/profiles" "$MOCK_NM_DIR/active"
+    if [[ "${3:-}" == ipv6 ]]; then
+        echo manual >"$MOCK_NM_DIR/profiles/$1"
+    else
+        echo disabled >"$MOCK_NM_DIR/profiles/$1"
+    fi
+    [[ "${2:-}" == active ]] && touch "$MOCK_NM_DIR/active/$1"
+    return 0
+}
+
+## What NetworkManager is left with. (A bare `! cmd` never fails a bats test:
+#  set -e ignores a negated command, so these return failure instead.)
+assert_active() {
+    [[ -f "$MOCK_NM_DIR/active/$1" ]] || {
+        echo "ERROR: connection $1 is not active" >&3
+        return 1
+    }
+}
+assert_not_active() {
+    [[ ! -f "$MOCK_NM_DIR/active/$1" ]] || {
+        echo "ERROR: connection $1 is still active" >&3
+        return 1
+    }
+}
+assert_profile() {
+    [[ -f "$MOCK_NM_DIR/profiles/$1" ]] || {
+        echo "ERROR: NetworkManager has no profile $1" >&3
+        return 1
+    }
+}
+assert_no_profile() {
+    [[ ! -f "$MOCK_NM_DIR/profiles/$1" ]] || {
+        echo "ERROR: NetworkManager still has the profile $1" >&3
+        return 1
+    }
 }

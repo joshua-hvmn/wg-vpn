@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.2.1
+
+### Fixed
+
+- `down` didn't bring the VPN down. It disconnected only a profile marked as wg-vpn's, and the
+  mark was a property NetworkManager doesn't have (`connection.description`), so no profile was
+  ever marked: `down` removed the kill-switch and left the tunnel up. `down` now always brings
+  the connection down, and deletes the profile only if `up` imported it, which the state file
+  records (`CONNECTION_IMPORTED`).
+- `up` failed and rolled back whenever it had to import the WireGuard config, on the same
+  property, and left the imported profile behind; the next `up` then used it as it was. The DNS
+  settings (the tunnel as the only DNS route) were never applied. Now they are, except an IPv6
+  search domain on a tunnel with no IPv6, which NetworkManager refuses.
+
+### Added
+
+- `test/integration/networkmanager.bats`: wg-vpn against a real NetworkManager, in the
+  integration container (`make test-integration`).
+
+### Changed
+
+- The unit tests' `nmcli` is one mock (`test/mocks/nmcli.bash`) that behaves like
+  NetworkManager: it keeps profiles, knows which are up, and refuses a property or field
+  NetworkManager doesn't have. The mocks it replaces answered anything they were asked.
+
+### Upgrading
+
+A profile imported by 0.2.0 or 0.1.x isn't recorded as wg-vpn's, so `down` brings it down and
+keeps it, without the DNS settings. To have wg-vpn import it afresh, run `wg-vpn down`, then
+`nmcli connection delete NAME` (NAME is the config file's name without `.conf`).
+
 ## v0.2.0
 
 ### Added

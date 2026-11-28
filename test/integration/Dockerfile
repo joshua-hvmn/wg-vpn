@@ -6,8 +6,10 @@ RUN apt-get update -qq \
         bats \
         ca-certificates \
         conntrack \
+        dbus-daemon \
         iproute2 \
         iptables \
+        network-manager \
         python3 \
         sudo \
         ufw \

@@ -53,9 +53,8 @@ wgvpn_install_mocks() {
 printf 'nmcli %s\n' "\$*" >>"$WGVPN_MOCK_LOG"
 case "\$*" in
 *"GENERAL.DEVICES"*)        echo "$LAB_TUN_IFACE" ;;
-*"connection.description"*) echo "wg-vpn-managed" ;;
 *"connection up"*)          exit "\${MOCK_NMCLI_UP_EXIT:-0}" ;;
-*"connection show"*)        exit 1 ;;  # nothing is imported yet
+*"connection show"*)        exit 10 ;;  # nothing is imported yet: nmcli's "no such profile"
 *)                          exit 0 ;;
 esac
 EOF

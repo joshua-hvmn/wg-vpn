@@ -18,7 +18,7 @@
    Right after the policy becomes restrictive, `wg-vpn` deletes conntrack entries whose destination the new rules reject (this needs `conntrack-tools`; without it, `up` warns and such connections live on until they close). This closes the window created by UFW’s stock `RELATED,ESTABLISHED` accept rule on the OUTPUT chain.
 
 6. **Rollback on failure**  
-   Any interruption during `up` (including a failed `nmcli connection up`) restores the previous UFW policy, removes the rules that were added, and deletes the managed connection profile.
+   Any interruption during `up` (including a failed `nmcli connection up`) restores the previous UFW policy, removes the rules that were added, and brings the connection down, deleting its profile if `up` imported it.
 
 7. **UFW must be active and IPv6-aware**  
    The kill-switch is never armed while UFW is inactive or `IPV6=yes` is not set in `/etc/default/ufw`. At a terminal, `wg-vpn` offers to fix either one first; without one (`NONINTERACTIVE=1`, CI) it stops.
@@ -34,7 +34,7 @@ Local addresses that appear on the host’s interfaces are preserved when flushi
 
 ### Pre-existing NetworkManager profiles
 
-If a connection with the same name already exists and was **not** created by `wg-vpn` (i.e. its description is not `wg-vpn-managed`), the tool will not delete it on teardown. Only the UFW rules are removed. This prevents accidental destruction of user-managed profiles.
+If a connection with the same name already exists before `up` (one you made yourself, or one an older `wg-vpn` imported), `down` brings it down but doesn't delete it. Only a profile `up` imported itself is deleted. Which it was is recorded in the state file (`CONNECTION_IMPORTED`): NetworkManager has no field `nmcli` can set to mark a profile as `wg-vpn`'s.
 
 ### Hostname endpoints
 
