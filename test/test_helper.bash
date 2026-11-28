@@ -36,6 +36,7 @@ EOF
     # profiles here
     export MOCK_NM_DIR="$BATS_TEST_TMPDIR/networkmanager"
     cp "$BATS_TEST_DIRNAME/mocks/nmcli.bash" "$MOCK_BIN_DIR/nmcli"
+    chmod +x "$MOCK_BIN_DIR/nmcli"
 
     # The rest only log
     for cmd in sudo ufw flock sysctl ip; do
