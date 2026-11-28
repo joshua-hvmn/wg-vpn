@@ -125,6 +125,20 @@ between that and someone's workstation:
 3. It snapshots `/etc/ufw` and `/etc/default/ufw` before touching anything
    and restores them afterwards — best effort, and not a substitute for 1.
 
+## The NetworkManager suite
+
+`networkmanager.bats` runs in the same container, against a real NetworkManager
+that it starts itself, on a private D-Bus. It checks that every property `up`
+sets and every field `wg-vpn` reads exists, and that `down` brings the
+connection down. With a WireGuard kernel (CI loads the module) `up` connects for
+real; without one, the run stops at the connection and the suite checks the
+rollback instead. Everywhere else `nmcli` is a mock, and a mock only knows what
+its author knew: 0.2.0 shipped depending on a property NetworkManager doesn't
+have, and every mock answered for it.
+
+It refuses to start NetworkManager anywhere it could see an interface other
+than `lo`.
+
 ## Files
 
 ```

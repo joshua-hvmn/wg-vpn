@@ -82,15 +82,19 @@ cmd_toggle_on() {
 
     trap rollback_on_error EXIT
 
+    export CONNECTION_IMPORTED=0
     if ! nmcli connection show "$CONNECTION_NAME" >/dev/null 2>&1; then
         info "Importing connection: $CONNECTION_NAME"
         nmcli connection import type wireguard file "$CONFIG_PATH"
-        nmcli connection modify "$CONNECTION_NAME" connection.description "wg-vpn-managed"
+        CONNECTION_IMPORTED=1
 
-        nmcli connection modify "$CONNECTION_NAME" ipv4.dns-priority -1
-        nmcli connection modify "$CONNECTION_NAME" ipv6.dns-priority -1
-        nmcli connection modify "$CONNECTION_NAME" ipv4.dns-search "~."
-        nmcli connection modify "$CONNECTION_NAME" ipv6.dns-search "~."
+        # The tunnel is the only route for DNS while it's up
+        nmcli connection modify "$CONNECTION_NAME" \
+            ipv4.dns-priority -1 ipv4.dns-search "~." ipv6.dns-priority -1
+        # NetworkManager refuses a search domain on a tunnel with no IPv6
+        if [[ "$(nmcli -g ipv6.method connection show "$CONNECTION_NAME")" != disabled ]]; then
+            nmcli connection modify "$CONNECTION_NAME" ipv6.dns-search "~."
+        fi
     else
         info "Connection $CONNECTION_NAME already imported, skipping..."
     fi

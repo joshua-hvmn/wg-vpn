@@ -104,13 +104,14 @@ _cleanup_vpn() {
         done
     fi
 
-    # 5. Ensure NM connection is down
+    # 5. Bring the connection down, and delete its profile if up imported it.
+    #    One that was already there (yours, or left by an older wg-vpn) is kept.
     if [[ -n "${CONNECTION_NAME:-}" ]]; then
-        if is_managed_connection "$CONNECTION_NAME"; then
+        info "Bringing connection down: $CONNECTION_NAME"
+        nmcli connection down "$CONNECTION_NAME" >/dev/null 2>&1 || true
+        if [[ "${CONNECTION_IMPORTED:-0}" == 1 ]]; then
             info "Removing connection profile: $CONNECTION_NAME"
             nmcli connection delete "$CONNECTION_NAME" >/dev/null 2>&1 || true
-        else
-            info "Leaving pre-existing connection profile untouched: $CONNECTION_NAME"
         fi
     fi
 
@@ -474,6 +475,7 @@ load_state_file() {
         ENDPOINT_IP) valid_address "$val" || ok=0 ;;
         ENDPOINT_PORT) valid_port "$val" || ok=0 ;;
         CONNECTION_NAME) valid_connection "$val" || ok=0 ;;
+        CONNECTION_IMPORTED) [[ "$val" == 0 || "$val" == 1 ]] || ok=0 ;;
         WG_IFACE) valid_iface "$val" || ok=0 ;;
         PREV_UFW_POLICY) [[ "$val" == allow || "$val" == deny || "$val" == reject ]] || ok=0 ;;
         ALLOWED_SUBNET) continue ;; # a list: get_list_from_map_file reads it
@@ -562,15 +564,6 @@ capture_pre_vpn_state() {
     export PREV_UFW_POLICY
 }
 
-is_managed_connection() {
-    local name="$1"
-    [[ -n "$name" ]] || return 1
-
-    local desc
-    desc=$(nmcli -g connection.description connection show "$name" 2>/dev/null || true)
-    [[ "$desc" == "wg-vpn-managed" ]]
-}
-
 write_initial_state() {
     mkdir -p "${STATE_FILE%/*}"
     local tmp
@@ -581,6 +574,7 @@ write_initial_state() {
 ENDPOINT_IP="$ENDPOINT_IP"
 ENDPOINT_PORT="$ENDPOINT_PORT"
 CONNECTION_NAME="$CONNECTION_NAME"
+CONNECTION_IMPORTED="${CONNECTION_IMPORTED:-0}"
 PREV_UFW_POLICY="$PREV_UFW_POLICY"
 EOF
         for subnet in "${ALLOWED_SUBNETS[@]}"; do
